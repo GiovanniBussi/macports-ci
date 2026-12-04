@@ -9,23 +9,18 @@ you should install it on the fly everytime.
 For a few projects I am working on I copied around scripts installing MacPorts. I now decided to share here a generic script called `macports-ci` that could be used in multiple projects.
 The script is checked frequently on [GitHub Actions](https://github.com/GiovanniBussi/macports-ci/actions),
 so you should be able to see from the status image above whether it is working or not.
-I recommend using `curl -LO` as explained below to always use the latest version from the `master` branch.
-In case I have to test some feature, I will do it on separate branches so as to keep `master` branch stable.
+Pin a reviewed commit in workflows so later changes to the helper cannot change an existing build.
 
 Installing MacPorts
 -------------------
 
 Put the following commands in your workflow
 
-     - curl -LO https://raw.githubusercontent.com/GiovanniBussi/macports-ci/master/macports-ci
-     - source ./macports-ci install
+     curl -fsSLo macports-ci https://raw.githubusercontent.com/GiovanniBussi/macports-ci/<reviewed-commit>/macports-ci
+     source ./macports-ci install
 
-If you prefer, you can directly include the `macports-ci` file in your github repository. However, I recommend always using `curl -LO` to obtain
-the latest version.
-
-Notice that in the original version of this script it was necessary to also set some enviroment variables (`COLUMNS` and `PATH`). In case you execute the script in the old way (`./macports-ci`) or in case you execute it in a separate shell you might have to take care of these variables.
-See notes below.
-Also notice that as of July 15, 2020, when used in a GitHub workflow, the script also exports the variable using [::set-env](https://docs.github.com/en/actions/reference/workflow-commands-for-github-actions#setting-an-environment-variable). This means that you can install MacPorts in one step and use it in the following steps. As of October 17, this has been fixed to use [environment files](https://docs.github.com/en/free-pro-team@latest/actions/reference/workflow-commands-for-github-actions#environment-files) (see [issue 14](https://github.com/GiovanniBussi/macports-ci/issues/14)).
+Sourcing exports `PATH` and `COLUMNS` in the current shell. On GitHub Actions the
+helper also writes the values to the workflow environment for later steps.
 
 The `source macports-ci install` script can be run with a few options:
 
@@ -70,8 +65,12 @@ you are done. If you want to also setup a
 After this command, you will be able to install packages described in your local Portfiles using commands such as `port install portname`.
 Notice that local Portfiles will take the precedence with respect to official Portfiles.
 
-**NOTE**: as of Jan 2026, using local ports require either making sure the local ports directory is accessible to any user or to
-run macports as root. Temporarily (as of Feb 23), we run as root. I will check if this can be done in a clearer way.
+On a disposable runner this copies the local ports tree to an indexed, readable
+directory under `/private/var/tmp` and registers that copy ahead of the default
+tree. MacPorts retains its configured unprivileged build user. Local distfiles
+must be inside the copied tree. Generate an archive when a recipe needs sources
+from a checkout, so MacPorts can unpack them without opening the checkout's
+Git repository. The staged tree lives until runner teardown.
 
 Enabling ccache
 ---------------
@@ -81,13 +80,14 @@ Ccache could be used to significantly speed up your builds, especially if you bu
 In case you want to enable ccache to be available to `port install` commands, you should modify your workflow following these instructions. First, add the following step:
 
 ````
-  - uses: actions/cache@v2
+  - uses: actions/cache@v5
     with:
         path: ~/.macports-ci-ccache
-        key: ccache-macports-${{ github.sha }}
-        restore-keys: ccache-macports-
+        key: ccache-macports-${{ matrix.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.id }}-${{ github.sha }}
+        restore-keys: ccache-macports-${{ matrix.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.id }}-
 ````    
 
+Follow the smoke workflow to populate the toolchain fingerprint from the installed versions.
 This will inform GitHub Actions that there is a directory to be cached. Then, add the following command after you installed MacPorts and before executing `port install` commands:
 
     - source macports-ci ccache
@@ -106,7 +106,7 @@ Originally this script was designed to be executed as `./macports-ci` (rather th
 
 ````
 - export COLUMNS=80
-- curl -LO https://raw.githubusercontent.com/GiovanniBussi/macports-ci/master/macports-ci
+- curl -fsSLo macports-ci https://raw.githubusercontent.com/GiovanniBussi/macports-ci/<reviewed-commit>/macports-ci
 - chmod +x ./macports-ci
 - ./macports-ci install
 - export PATH="/opt/local/bin:$PATH"
@@ -114,7 +114,7 @@ Originally this script was designed to be executed as `./macports-ci` (rather th
 
 As of April 30, 2018 it is possible to source the script rather than executing it:
      
-     - curl -LO https://raw.githubusercontent.com/GiovanniBussi/macports-ci/master/macports-ci
+     - curl -fsSLo macports-ci https://raw.githubusercontent.com/GiovanniBussi/macports-ci/<reviewed-commit>/macports-ci
      - source ./macports-ci install
 
 As of July 24, 2018, sourcing the script set both the `COLUMNS` and the `PATH` variables to the correct values. At this point, sourcing the script rather then executing it is recommended. **Executing the script in the old way will still be supported.**

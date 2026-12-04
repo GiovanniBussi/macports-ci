@@ -1,88 +1,75 @@
-# This is a basic workflow to help you get started with Actions
-
 name: CI
 
-# Controls when the action will run. Triggers the workflow on push or pull request
-# events but only for the master branch
 on:
   push:
   pull_request:
   schedule:
     - cron: '0 0 * * 0'
 
+permissions:
+  contents: read
 
-# A workflow run is made up of several jobs that execute in parallel
 jobs:
-  with_pkg:
+  smoke:
     strategy:
       fail-fast: false
       matrix:
-        config:
-          - os: macos-14
-          - os: macos-15
-          - os: macos-15-intel
-          - os: macos-26
-    runs-on: ${{ matrix.config.os }}
+        os: [macos-15, macos-15-intel, macos-26]
+        mode: [pkg, prefix, ccache]
+    runs-on: ${{ matrix.os }}
     steps:
-    - uses: actions/checkout@v4
-    - name: Install
+    - uses: actions/checkout@v6
+    - name: Install MacPorts
+      env:
+        INSTALL_MODE: ${{ matrix.mode }}
       run: |
-        source macports-ci install
-    - name: Test
+        if [[ "$INSTALL_MODE" == prefix ]]; then
+          source ./macports-ci install --prefix=/opt/macports-ci
+        else
+          source ./macports-ci install
+        fi
+    - name: Identify the ccache toolchain
+      id: toolchain
+      if: matrix.mode == 'ccache'
       run: |
-        port installed
-        sudo port -N install xdrfile
-        sudo port -N uninstall xdrfile
-        source macports-ci localports test_portfiles
-        sudo port -N install xdrfile1
-  with_prefix:
-    strategy:
-      fail-fast: false
-      matrix:
-        config:
-          - os: macos-14
-          - os: macos-15
-          - os: macos-15-intel
-          - os: macos-26
-    runs-on: ${{ matrix.config.os }}
-    steps:
-    - uses: actions/checkout@v4
-    - name: Install
-      run: |
-        source macports-ci install --prefix="$HOME/opt"
-    - name: Test
-      run: |
-        port installed
-        sudo port -N install xdrfile
-        sudo port -N uninstall xdrfile
-        source macports-ci localports test_portfiles
-        sudo port -N install xdrfile1
-  with_ccache:
-    strategy:
-      fail-fast: false
-      matrix:
-        config:
-          - os: macos-14
-          - os: macos-15
-          - os: macos-15-intel
-          - os: macos-26
-    runs-on: ${{ matrix.config.os }}
-    steps:
-    - uses: actions/checkout@v4
-    - uses: actions/cache@v4
+        fingerprint=$({ xcodebuild -version; clang --version; sw_vers; port version; } | shasum -a 256)
+        echo "id=${fingerprint%% *}" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache@v5
+      if: matrix.mode == 'ccache'
       with:
         path: ~/.macports-ci-ccache
-        key: ccache-${{ runner.os }}-${{ matrix.configuration }}-${{ github.sha }}
-        restore-keys: ccache-${{ runner.os }}-${{ matrix.configuration }}-
-    - name: Install
+        key: ccache-${{ matrix.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.id }}-${{ github.sha }}
+        restore-keys: ccache-${{ matrix.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.id }}-
+    - name: Restore ccache into MacPorts
+      if: matrix.mode == 'ccache'
+      run: source ./macports-ci ccache
+    - name: Reproduce local Git ownership rejection
+      if: matrix.os == 'macos-15' && matrix.mode == 'pkg'
       run: |
-        source macports-ci install
-    - name: Test
+        repo=$(mktemp -d /private/var/tmp/macports-ci-git.XXXXXXXX)
+        chmod 755 "$repo"
+        git -C "$repo" init
+        if sudo -u macports /usr/bin/git -C "$repo" rev-parse --git-dir > "$RUNNER_TEMP/git-ownership.log" 2>&1; then
+          echo "Git unexpectedly accepted a repository owned by the runner."
+          exit 1
+        fi
+        cat "$RUNNER_TEMP/git-ownership.log"
+        grep -qi 'dubious ownership' "$RUNNER_TEMP/git-ownership.log"
+    - name: Test the standard and local trees
       run: |
-        port installed
-        source macports-ci ccache
-        sudo port -N install xdrfile
-        sudo port -N uninstall xdrfile
-        source macports-ci localports test_portfiles
-        sudo port -N install xdrfile1
-        source macports-ci ccache --save
+        port_bin=$(command -v port)
+        "$port_bin" installed
+        sudo "$port_bin" -N install xdrfile
+        sudo "$port_bin" -N uninstall xdrfile
+        before=$(shasum "${port_bin%/bin/port}/etc/macports/macports.conf")
+        source ./macports-ci localports test_portfiles
+        test "$before" = "$(shasum "${port_bin%/bin/port}/etc/macports/macports.conf")"
+        "$port_bin" dir xdrfile1
+        sudo "$port_bin" -N install xdrfile1
+        sudo "$port_bin" -N uninstall xdrfile1
+    - name: Save and inspect ccache
+      if: matrix.mode == 'ccache'
+      run: |
+        source ./macports-ci ccache --save
+        test -f "$HOME/.macports-ci-ccache/ccache.conf"
+        CCACHE_DIR="$HOME/.macports-ci-ccache" ccache -s
