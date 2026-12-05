@@ -9,7 +9,8 @@ you should install it on the fly everytime.
 For a few projects I am working on I copied around scripts installing MacPorts. I now decided to share here a generic script called `macports-ci` that could be used in multiple projects.
 The script is checked frequently on [GitHub Actions](https://github.com/GiovanniBussi/macports-ci/actions),
 so you should be able to see from the status image above whether it is working or not.
-Pin a reviewed commit in workflows so later changes to the helper cannot change an existing build.
+Use the versioned action below for compatible updates, or pin a reviewed commit
+SHA so later changes to the helper cannot change an existing build.
 
 Using the GitHub Action
 -----------------------
@@ -22,7 +23,7 @@ inputs, then use `port` in subsequent steps:
 
 ```yaml
 steps:
-  - uses: GiovanniBussi/macports-ci@<reviewed-commit>
+  - uses: GiovanniBussi/macports-ci@v1
   - run: sudo port -N install xdrfile
 ```
 
@@ -33,7 +34,7 @@ optional:
 ```yaml
 steps:
   - uses: actions/checkout@v6
-  - uses: GiovanniBussi/macports-ci@<reviewed-commit>
+  - uses: GiovanniBussi/macports-ci@v1
     with:
       sync: tarball
       local-ports: path/to/local/port/dir
@@ -57,7 +58,7 @@ your repository before using local Portfiles. To register a tree generated after
 installation, use a separate invocation:
 
 ```yaml
-- uses: GiovanniBussi/macports-ci@<reviewed-commit>
+- uses: GiovanniBussi/macports-ci@v1
   with:
     command: localports
     local-ports: path/to/generated/ports
@@ -71,16 +72,16 @@ commit with `curl`, check that it matches the checkout, and execute it directly.
 Action versioning
 -----------------
 
-The planned release scheme uses three components: `v1.0.0`, `v1.0.1`, and so on.
+The release scheme uses three components: `v1.0.0`, `v1.0.1`, and so on.
 Increment the patch version for compatible bug fixes, the minor version for
 compatible features (for example, `v1.1.0`), and the major version for incompatible
 changes (for example, `v2.0.0`). Changes to input names, supported commands, or
 promised behavior that require workflow edits belong in a new major version.
 
-Exact release tags stay fixed. A moving major tag such as `v1` will point to the
+Exact release tags stay fixed. A moving major tag such as `v1` points to the
 latest compatible release, so `uses: GiovanniBussi/macports-ci@v1` can receive
 fixes automatically. Pin a reviewed commit SHA when you need an immutable
-reference. This draft is on `test-action`; release tags have not been created.
+reference.
 
 Installing MacPorts
 -------------------
@@ -181,11 +182,11 @@ With the action, keep the toolchain fingerprint and `actions/cache` step above,
 and replace the restore and save helper calls with these steps around your build:
 
 ```yaml
-- uses: GiovanniBussi/macports-ci@<reviewed-commit>
+- uses: GiovanniBussi/macports-ci@v1
   with:
     command: ccache
 - run: sudo port -N install myport
-- uses: GiovanniBussi/macports-ci@<reviewed-commit>
+- uses: GiovanniBussi/macports-ci@v1
   with:
     command: ccache
     ccache-save: 'true'
