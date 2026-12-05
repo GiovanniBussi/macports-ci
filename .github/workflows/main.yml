@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-15-intel, macos-26]
+        os: [macos-15, macos-15-intel, macos-26, macos-26-intel, xcode-27]
         mode: [pkg, prefix, ccache]
         interface: [script, action]
     runs-on: ${{ matrix.os }}
