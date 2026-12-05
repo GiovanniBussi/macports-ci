@@ -1,0 +1,44 @@
+name: MacPorts CI
+description: Install MacPorts, register local Portfiles, or configure ccache on macOS runners.
+author: Giovanni Bussi
+inputs:
+  command:
+    description: 'Command to run: install, localports, or ccache.'
+    default: install
+  version:
+    description: Initial MacPorts version; empty selects the latest release. Selfupdate may upgrade it.
+    default: ''
+  prefix:
+    description: Absolute installation prefix. A custom prefix implies a source build.
+    default: /opt/local
+  source:
+    description: Build MacPorts from source instead of using the binary installer.
+    default: 'false'
+  sync:
+    description: 'Ports tree sync method: rsync, tarball, or github.'
+    default: rsync
+  remove-brew:
+    description: Uninstall Homebrew before installing MacPorts (experimental).
+    default: 'false'
+  local-ports:
+    description: Local ports directory, relative to the workspace or absolute. Optional for install; required for localports.
+    default: ''
+  ccache-save:
+    description: With command ccache, save the build cache instead of installing and restoring it.
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Run MacPorts CI
+      shell: bash
+      env:
+        MACPORTS_CI_ACTION_PATH: ${{ github.action_path }}
+        MACPORTS_CI_COMMAND: ${{ inputs.command }}
+        MACPORTS_CI_VERSION: ${{ inputs.version }}
+        MACPORTS_CI_PREFIX: ${{ inputs.prefix }}
+        MACPORTS_CI_SOURCE: ${{ inputs.source }}
+        MACPORTS_CI_SYNC: ${{ inputs.sync }}
+        MACPORTS_CI_REMOVE_BREW: ${{ inputs.remove-brew }}
+        MACPORTS_CI_LOCAL_PORTS: ${{ inputs.local-ports }}
+        MACPORTS_CI_CCACHE_SAVE: ${{ inputs.ccache-save }}
+      run: bash "$MACPORTS_CI_ACTION_PATH/.github/run-action.sh"

@@ -10,24 +10,57 @@ permissions:
   contents: read
 
 jobs:
+  action-inputs:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v6
+    - run: python3 -m unittest discover -s tests -v
+
   smoke:
     strategy:
       fail-fast: false
       matrix:
         os: [macos-15, macos-15-intel, macos-26]
         mode: [pkg, prefix, ccache]
+        interface: [script, action]
     runs-on: ${{ matrix.os }}
     steps:
     - uses: actions/checkout@v6
-    - name: Install MacPorts
+    - name: Download the standalone helper at the tested commit
+      if: matrix.interface == 'script'
+      run: |
+        mkdir -p "$RUNNER_TEMP/standalone"
+        curl -fsSLo "$RUNNER_TEMP/standalone/macports-ci" --retry 3 \
+          "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/macports-ci"
+        cmp ./macports-ci "$RUNNER_TEMP/standalone/macports-ci"
+        chmod +x "$RUNNER_TEMP/standalone/macports-ci"
+    - name: Install MacPorts with the standalone helper
+      if: matrix.interface == 'script'
       env:
         INSTALL_MODE: ${{ matrix.mode }}
       run: |
         if [[ "$INSTALL_MODE" == prefix ]]; then
-          source ./macports-ci install --prefix=/opt/macports-ci
+          "$RUNNER_TEMP/standalone/macports-ci" install --prefix=/opt/macports-ci
         else
-          source ./macports-ci install
+          "$RUNNER_TEMP/standalone/macports-ci" install
         fi
+    - name: Install MacPorts with action defaults
+      if: matrix.interface == 'action' && matrix.mode != 'prefix'
+      uses: ./
+    - name: Install MacPorts with a custom prefix
+      if: matrix.interface == 'action' && matrix.mode == 'prefix'
+      uses: ./
+      with:
+        prefix: /opt/macports-ci
+    - name: Check the environment in a later step
+      env:
+        INSTALL_MODE: ${{ matrix.mode }}
+      run: |
+        expected=/opt/local
+        if [[ "$INSTALL_MODE" == prefix ]]; then expected=/opt/macports-ci; fi
+        test "$(command -v port)" = "$expected/bin/port"
+        test "$COLUMNS" = 80
+        port version
     - name: Identify the ccache toolchain
       id: toolchain
       if: matrix.mode == 'ccache'
@@ -38,11 +71,16 @@ jobs:
       if: matrix.mode == 'ccache'
       with:
         path: ~/.macports-ci-ccache
-        key: ccache-${{ matrix.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.id }}-${{ github.sha }}
-        restore-keys: ccache-${{ matrix.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.id }}-
-    - name: Restore ccache into MacPorts
-      if: matrix.mode == 'ccache'
-      run: source ./macports-ci ccache
+        key: ccache-${{ matrix.interface }}-${{ matrix.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.id }}-${{ github.sha }}
+        restore-keys: ccache-${{ matrix.interface }}-${{ matrix.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.id }}-
+    - name: Restore ccache with the standalone helper
+      if: matrix.mode == 'ccache' && matrix.interface == 'script'
+      run: '"$RUNNER_TEMP/standalone/macports-ci" ccache'
+    - name: Restore ccache with the action
+      if: matrix.mode == 'ccache' && matrix.interface == 'action'
+      uses: ./
+      with:
+        command: ccache
     - name: Reproduce local Git ownership rejection
       if: matrix.os == 'macos-15' && matrix.mode == 'pkg'
       run: |
@@ -55,21 +93,40 @@ jobs:
         fi
         cat "$RUNNER_TEMP/git-ownership.log"
         grep -qi 'dubious ownership' "$RUNNER_TEMP/git-ownership.log"
-    - name: Test the standard and local trees
+    - name: Test the standard tree and record the build configuration
       run: |
         port_bin=$(command -v port)
         "$port_bin" installed
         sudo "$port_bin" -N install xdrfile
         sudo "$port_bin" -N uninstall xdrfile
-        before=$(shasum "${port_bin%/bin/port}/etc/macports/macports.conf")
-        source ./macports-ci localports test_portfiles
-        test "$before" = "$(shasum "${port_bin%/bin/port}/etc/macports/macports.conf")"
+        shasum "${port_bin%/bin/port}/etc/macports/macports.conf" > "$RUNNER_TEMP/macports-conf.sha"
+    - name: Register local ports with the standalone helper
+      if: matrix.interface == 'script'
+      run: '"$RUNNER_TEMP/standalone/macports-ci" localports test_portfiles'
+    - name: Register local ports with the action
+      if: matrix.interface == 'action'
+      uses: ./
+      with:
+        command: localports
+        local-ports: test_portfiles
+    - name: Test the local tree without changing the build user
+      run: |
+        port_bin=$(command -v port)
+        shasum -c "$RUNNER_TEMP/macports-conf.sha"
         "$port_bin" dir xdrfile1
         sudo "$port_bin" -N install xdrfile1
         sudo "$port_bin" -N uninstall xdrfile1
-    - name: Save and inspect ccache
+    - name: Save ccache with the standalone helper
+      if: matrix.mode == 'ccache' && matrix.interface == 'script'
+      run: '"$RUNNER_TEMP/standalone/macports-ci" ccache --save'
+    - name: Save ccache with the action
+      if: matrix.mode == 'ccache' && matrix.interface == 'action'
+      uses: ./
+      with:
+        command: ccache
+        ccache-save: 'true'
+    - name: Inspect the saved ccache
       if: matrix.mode == 'ccache'
       run: |
-        source ./macports-ci ccache --save
         test -f "$HOME/.macports-ci-ccache/ccache.conf"
         CCACHE_DIR="$HOME/.macports-ci-ccache" ccache -s
